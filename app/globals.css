@@ -2,26 +2,66 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  body {
+    @apply bg-paper text-ink font-sans antialiased;
+    font-feature-settings: 'kern' 1, 'liga' 1;
+  }
+
+  ::selection {
+    @apply bg-brass-light text-ink;
+  }
+
+  :focus-visible {
+    outline: 2px solid theme('colors.brass.DEFAULT');
+    outline-offset: 2px;
   }
 }
 
-body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  /* Bölüm etiketleri: "01 — ÜRÜNLER" */
+  .eyebrow {
+    @apply font-mono text-[11px] uppercase tracking-label text-brass-dark;
+  }
+
+  /* Defter/kağıt dokusu. Gradient blob yerine ince hat ızgarası. */
+  .paper-grid {
+    background-image: linear-gradient(
+        to right,
+        rgba(169, 123, 46, 0.09) 1px,
+        transparent 1px
+      ),
+      linear-gradient(to bottom, rgba(169, 123, 46, 0.09) 1px, transparent 1px);
+    background-size: 72px 72px;
+  }
+
+  .ink-grid {
+    background-image: linear-gradient(
+        to right,
+        rgba(226, 196, 134, 0.07) 1px,
+        transparent 1px
+      ),
+      linear-gradient(to bottom, rgba(226, 196, 134, 0.07) 1px, transparent 1px);
+    background-size: 72px 72px;
+  }
+
+  /* IBAN gibi rakam blokları için hizalı figürler */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
+  }
 }
 
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

@@ -1,0 +1,43 @@
+// NFC IBAN kartlarının veri şeması.
+// Şema değişikliğinden sonra: npx prisma migrate dev --name <ad>
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Bir müşteriye ait IBAN kaydı. Karta yazılan link: /i/<slug>
+model IbanRecord {
+  id String @id @default(cuid())
+
+  /// Karttaki kısa adres parçası. Elle belirlenir, benzersizdir.
+  slug String @unique
+
+  /// Sayfanın başlığı. Boşsa hesap sahibinin adı kullanılır.
+  businessName String?
+
+  /// Boşluksuz, büyük harf IBAN.
+  iban String
+
+  /// Hesap sahibinin adı soyadı / ticari unvanı.
+  holder String
+
+  bank String?
+  note String?
+
+  /// Kart teslim edilmeden önce kaydı gizlemek veya sonradan
+  /// devre dışı bırakmak için. Pasif kayıtta sayfa "bulunamadı" döner.
+  active Boolean @default(true)
+
+  /// Yalnızca sizin göreceğiniz iç not (sipariş no, telefon vb.).
+  internalNote String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+}

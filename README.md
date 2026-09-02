@@ -1,36 +1,196 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ÇETİN NFC — IBAN kart sistemi + pazarlama sitesi
 
-## Getting Started
+Next.js 14 (App Router) · TypeScript · Tailwind CSS · Prisma + Postgres · Vercel
 
-First, run the development server:
+---
+
+## Sistem ne yapıyor
+
+Müşteri IBAN kartı sipariş eder. Siz `/olustur` ekranından kaydı açarsınız,
+size **`site.com/i/deneme-kahvecisi`** gibi kısa bir link verir, o linki NFC
+kartına yazarsınız. Müşterinin müşterisi telefonunu karta yaklaştırdığında
+IBAN sayfası açılır ve tek dokunuşla kopyalanır.
+
+**IBAN sonradan değişirse kart yeniden basılmaz** — `/kayitlar` ekranından
+güncellersiniz, sahadaki kart yeni bilgiyi göstermeye başlar.
+
+| Adres | Ne işe yarar | Erişim |
+|---|---|---|
+| `/olustur` | Yeni müşteri kaydı + link üretimi | **Parola** |
+| `/kayitlar` | Tüm kayıtlar, arama, düzenle, sil | **Parola** |
+| `/i/<slug>` | Kart okutulunca açılan IBAN sayfası | Herkese açık, `noindex` |
+| `/iban?i=...` | Eski usul link (veri URL’in içinde) | Herkese açık, `noindex` |
+| `/` | Pazarlama sitesi | Herkese açık |
+
+---
+
+## Kurulum
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env      # doldurun (aşağıda)
+npx prisma migrate dev    # tabloları oluşturur
+npm run dev               # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Yerelde veritabanı
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Neon’a bağlanmak istemiyorsanız Prisma yerel bir Postgres çalıştırabilir:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npx prisma dev            # ayrı bir terminalde açık kalmalı
+```
 
-## Learn More
+Yazdığı `DATABASE_URL`’i `.env`’e kopyalayın. **Port her başlatmada
+değişebilir** — bağlantı hatası alırsanız önce bunu kontrol edin.
 
-To learn more about Next.js, take a look at the following resources:
+Uçtan uca duman testi (dev sunucusu ve veritabanı ayaktayken):
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+E2E_BASE=http://localhost:3000 node scripts/e2e-smoke.mjs
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Betik veritabanına test kaydı yazıp sildiği için `DATABASE_URL` localhost’u
+göstermiyorsa çalışmayı reddeder.
 
-## Deploy on Vercel
+### `.env` içinde doldurulacaklar
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Değişken | Ne |
+|---|---|
+| `DATABASE_URL` | Postgres bağlantı adresi (Neon) |
+| `ADMIN_PASSWORD` | `/olustur` ve `/kayitlar` parolası |
+| `AUTH_SECRET` | Oturum çerezi için rastgele uzun metin |
+| `NEXT_PUBLIC_SITE_URL` | Yayındaki alan adınız |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+> **`ADMIN_PASSWORD` tanımlı değilse yönetim ekranlarına kimse giremez.**
+> Bu bilinçli bir varsayılan: eksik yapılandırma sistemi açık bırakmaz, kapatır.
+
+Ayrıca `lib/site-config.ts` içinde WhatsApp numarası ve marka bilgisi var
+(yalnızca pazarlama sayfalarını etkiler).
+
+---
+
+## Neden slug, neden veritabanı
+
+İlk sürüm veriyi URL’in içinde taşıyordu (`/iban?i=TR33...&h=...&n=...`).
+Ölçtük, iki sorun çıktı:
+
+**1. NFC etiketi taşıyor.** En yaygın/ucuz etiket NTAG213’ün kullanılabilir
+belleği 144 bayt. Türkçe karakterler URL’de üç katına çıkıyor (`ı` → `%C4%B1`,
+6 bayt):
+
+| Örnek | Bayt | NTAG213 |
+|---|---|---|
+| Kısa işletme adı | 122 | sığar (payı yok) |
+| Orta uzunlukta ad | 133 | sığar (payı yok) |
+| “Karadeniz Pide ve Kebap Salonu” | 176 | **taşar** |
+| Aynısı + not alanı | 250 | **taşar** |
+| `/i/karadeniz-pide` | **44** | rahat sığar |
+
+**2. IBAN değişince kart ölüyordu.** Veri kartın içinde olduğu için müşteri
+banka değiştirdiğinde kartı yeniden basmak gerekiyordu; kargo ve kart maliyeti
+size kalıyordu.
+
+Slug yapısı ikisini de çözüyor. Eski `/iban?...` linkleri **çalışmaya devam
+ediyor** — daha önce bastığınız kartlar ölmedi.
+
+### Veritabanı bağımlılığı ve önbellek
+
+Slug’a geçmenin bedeli: kartlar artık veritabanına bağımlı. Bunu `/i/[slug]`
+sayfasını statik önbelleğe alarak (`revalidate = 3600`) dengeledik:
+
+- Kart okutulduğunda veritabanına gidilmez, sayfa önbellekten anında açılır.
+- Postgres geçici olarak erişilemez olsa bile sahadaki kartlar son bilinen
+  doğru bilgiyi göstermeye devam eder.
+- Kayıt güncellendiğinde `revalidatePath` önbelleği anında tazeler; IBAN
+  değişikliği beklemeden yayına girer.
+- Derleme sırasında veritabanına hiç gidilmez (`generateStaticParams` boş
+  döner), yani DB kapalıyken bile proje derlenir.
+
+---
+
+## Güvenlik
+
+- **Yönetim ekranları parolalı.** `/olustur` veritabanına yazdığı için korumasız
+  bırakılamaz: adresi bulan biri sizin alan adınız altında sahte bir IBAN
+  sayfası oluşturup dolandırıcılıkta kullanabilirdi.
+- **İki katmanlı kilit.** `middleware.ts` sayfaları korur; ayrıca her Server
+  Action kendi içinde `requireAdmin()` çağırır. Action’lar doğrudan
+  çağrılabilen uç noktalar olduğu için yetki tek katmana bırakılmadı.
+- **Fail-closed.** Parola tanımlı değilse hiç kimse giremez.
+- **IBAN sayfaları `noindex`** ve `robots.txt`’te engelli.
+- **`.env` gitignore’da.** Bağlantı adresi ve parola repoya girmez.
+
+---
+
+## Mimari
+
+Sayfalar veriyi doğrudan okumaz; bir **resolver** çağırır. Veri kaynağı
+değişse de sayfa ve bileşenler değişmez.
+
+```
+lib/iban/
+  types.ts     IbanProfile + sonuç tipleri
+  format.ts    normalize / gruplama / mod-97 doğrulama (saf fonksiyonlar)
+  parse.ts     ham girdi → IbanProfile (kısa + uzun parametre adları)
+  resolve.ts   resolveIbanProfile({kind:'query'|'slug'})  ← tek giriş noktası
+  records.ts   Prisma CRUD
+  slug.ts      Türkçe’den slug üretimi + doğrulama + rezerve adlar
+  link.ts      URL kurma + NFC kapasite hesabı
+  banks.ts     IBAN banka kodu → banka adı
+```
+
+Kritik nokta: **`/olustur` önizlemesi, kart sayfasıyla aynı
+`parseIbanSearchParams` ve aynı `IbanPanel` üzerinden çizilir.** Araçta
+gördüğünüz ekran ile müşterinin göreceği ekran ayrışamaz.
+
+`resolve.ts` içindeki `switch` exhaustive: `IbanSource` union’ına yeni bir
+kaynak eklendiğinde TypeScript eksik dalı derleme hatası olarak gösterir.
+
+### Ürün kataloğu (pazarlama sitesi)
+
+`lib/products/catalog.ts` dosyasına bir nesne ekleyip `published: true`
+yaparsanız ana sayfa gridi, `/urunler/[slug]`, fiyat tablosu, footer ve sitemap
+otomatik güncellenir.
+
+---
+
+## Tasarım sistemi
+
+| Token | Hex | Kullanım |
+|---|---|---|
+| `ink` | `#14110E` | Metin, koyu bloklar (sıcak siyah) |
+| `paper` | `#F7F4EE` | Sayfa zemini |
+| `brass` | `#A97B2E` | Aksan — fiziksel kartın altınının mat karşılığı |
+| `verd` | `#1E4A3C` | Onay/güven durumu (“Kopyalandı”) |
+| `rule` | `#D9D1C0` | Hairline ayraçlar |
+
+Tipografi: **Archivo** (başlık) · **Public Sans** (metin) · **IBM Plex Mono**
+(IBAN ve etiketler, tabular figürlerle). Üçü de `latin-ext` alt kümesiyle
+yükleniyor — Türkçe karakterler eksiksiz.
+
+Bilinçli kısıtlar: köşeler keskin (en fazla 4px), gölge yok (ayrım kenarlık ve
+zemin kontrastıyla), gradient arka plan yok (kağıt dokusu ince hat ızgarasıyla).
+
+---
+
+## Vercel deploy
+
+1. Repoyu GitHub’a gönderin.
+2. Vercel → New Project → repoyu seçin. **Deploy’a basmadan önce** 3. ve 4.
+   adımları yapın.
+3. **Storage → Neon** ekleyin; `DATABASE_URL` otomatik gelir.
+4. Environment Variables: `ADMIN_PASSWORD`, `AUTH_SECRET`,
+   `NEXT_PUBLIC_SITE_URL`.
+5. Deploy edin.
+
+Migration’ı elle çalıştırmanız gerekmiyor — `package.json` içindeki
+`vercel-build` betiği her deploy’da `prisma migrate deploy` çalıştırır,
+`postinstall` da Prisma istemcisini üretir.
+
+> `DATABASE_URL` tanımlı değilken deploy **derleme aşamasında hata verir.**
+> Bu bilinçli: yayına girmiş ama veritabanı bağlı olmadığı için her kartı
+> bozan bir sürüm, başarısız bir derlemeden çok daha kötüdür.
+
+> **Alan adı kısa olsun.** Domain uzunluğu doğrudan NFC bütçesinden yer yer.
+> Slug yapısında bol pay var ama kısa alan adı yine de rahatlık sağlar.

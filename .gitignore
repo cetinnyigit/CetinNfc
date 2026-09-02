@@ -26,7 +26,10 @@ yarn-debug.log*
 yarn-error.log*
 
 # local env files
+# .env veritabanı bağlantısı ve admin parolasını tutar — asla commit edilmemeli.
+.env
 .env*.local
+!.env.example
 
 # vercel
 .vercel
@@ -34,3 +37,13 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Prisma'nın ürettiği istemci — kurulumda yeniden üretilir (postinstall)
+/lib/generated/prisma
+
+# `prisma init` tarafından bırakılan yapay zekâ araç dokümanları.
+# Uygulamanın parçası değiller.
+/.agents
+/.windsurf
+/.claude
+/skills-lock.json
