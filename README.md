@@ -60,7 +60,7 @@ göstermiyorsa çalışmayı reddeder.
 | `DATABASE_URL` | Postgres bağlantı adresi (Neon) |
 | `ADMIN_PASSWORD` | `/olustur` ve `/kayitlar` parolası |
 | `AUTH_SECRET` | Oturum çerezi için rastgele uzun metin |
-| `NEXT_PUBLIC_SITE_URL` | Yayındaki alan adınız |
+| `NEXT_PUBLIC_SITE_URL` | Yayındaki alan adınız — `https://` ile birlikte |
 
 > **`ADMIN_PASSWORD` tanımlı değilse yönetim ekranlarına kimse giremez.**
 > Bu bilinçli bir varsayılan: eksik yapılandırma sistemi açık bırakmaz, kapatır.

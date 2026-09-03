@@ -3,6 +3,33 @@
  * İçeriği değiştirmek için bileşenlere değil bu dosyaya dokunun.
  */
 
+const FALLBACK_SITE_URL = 'https://cetinnfc.vercel.app'
+
+/**
+ * Site adresini güvenli hâle getirir.
+ *
+ * Bu değer kök layout'ta `new URL()` ile `metadataBase`e veriliyor. Geçersiz
+ * bir değer (örn. başında `https://` olmayan bir alan adı) doğrudan
+ * ERR_INVALID_URL fırlatıp **tüm derlemeyi** düşürüyordu. Kozmetik bir meta
+ * alanının deploy'u engellememesi için:
+ *   - protokol yoksa https:// varsayılır,
+ *   - yine de geçersizse yedek adrese düşülür,
+ *   - sondaki eğik çizgi/yol temizlenir (link üretimi tutarlı olsun diye).
+ */
+function normalizeSiteUrl(raw: string | undefined): string {
+  if (!raw?.trim()) return FALLBACK_SITE_URL
+
+  const candidate = /^https?:\/\//i.test(raw.trim())
+    ? raw.trim()
+    : `https://${raw.trim()}`
+
+  try {
+    return new URL(candidate).origin
+  } catch {
+    return FALLBACK_SITE_URL
+  }
+}
+
 export const siteConfig = {
   name: 'ÇETİN NFC',
   legalName: 'Çetin NFC', // TODO: resmi ticari unvanınızı yazın
@@ -13,8 +40,9 @@ export const siteConfig = {
   /**
    * Vercel deploy sonrası kendi alan adınızla değiştirin.
    * Meta etiketleri ve mutlak URL üretimi buradan besleniyor.
+   * Başında `https://` olmasa da kabul edilir.
    */
-  url: process.env.NEXT_PUBLIC_SITE_URL ?? 'https://cetinnfc.vercel.app',
+  url: normalizeSiteUrl(process.env.NEXT_PUBLIC_SITE_URL),
 
   contact: {
     /**
