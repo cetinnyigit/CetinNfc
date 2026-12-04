@@ -25,3 +25,33 @@ export interface IbanProfileError {
 export type IbanProfileResult =
   | { ok: true; profile: IbanProfile; warnings: IbanProfileError[] }
   | { ok: false; errors: IbanProfileError[] }
+
+/**
+ * Kart sayfasında gösterilen tek bir banka hesabı.
+ *
+ * Her hesap kendi `IbanProfile`'ını taşır — yani seçim listesinden bir hesaba
+ * girildiğinde gösterilen ekran, tek IBAN'lı bir kayıtta gösterilen ekranla
+ * aynı bileşenin aynı tipiyle çizilir. İkisi ayrışamaz.
+ */
+export interface IbanAccountView {
+  /** Seçim durumu ve React key'i için kararlı kimlik. */
+  key: string
+  /** Listede görünen etiket: banka adı, yoksa hesap sahibi. */
+  label: string
+  profile: IbanProfile
+  warnings: IbanProfileError[]
+}
+
+/**
+ * Bir kaydın kart sayfasına hazır hâli.
+ *
+ * `accounts` tek elemanlıysa sayfa doğrudan IBAN'ı gösterir; birden fazlaysa
+ * önce banka seçim listesi çıkar. Bu karar sayfada değil, `IbanView` içinde.
+ */
+export type IbanAccountsResult =
+  | {
+      ok: true
+      businessName: string
+      accounts: IbanAccountView[]
+    }
+  | { ok: false; errors: IbanProfileError[] }

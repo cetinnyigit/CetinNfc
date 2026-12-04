@@ -54,7 +54,7 @@ export default async function RecordsPage({
           type="search"
           name="q"
           defaultValue={query}
-          placeholder="İşletme, hesap sahibi, adres veya IBAN ara"
+          placeholder="İşletme, hesap sahibi, adres, banka veya IBAN ara"
           className={inputClass}
         />
         <button
@@ -108,14 +108,27 @@ export default async function RecordsPage({
                           Yayında değil
                         </span>
                       )}
+                      {record.accounts.length > 1 && (
+                        <span className="border border-brass/40 px-2 py-0.5 font-mono text-[10px] uppercase tracking-label text-brass-dark">
+                          {`${record.accounts.length} hesap`}
+                        </span>
+                      )}
                     </div>
 
                     <p className="mt-1 text-sm text-ink-600">{record.holder}</p>
 
-                    <p className="tnum mt-2 break-all font-mono text-[12px] text-ink-400">
-                      {groupIban(record.iban)}
-                      {record.bank && ` · ${record.bank}`}
-                    </p>
+                    {/* Hesaplar alt alta: kaç IBAN'ı olduğu listeden görünsün. */}
+                    <ul className="mt-2 space-y-1">
+                      {record.accounts.map((account) => (
+                        <li
+                          key={account.id}
+                          className="tnum break-all font-mono text-[12px] text-ink-400"
+                        >
+                          {groupIban(account.iban)}
+                          {account.bank && ` · ${account.bank}`}
+                        </li>
+                      ))}
+                    </ul>
 
                     <p className="mt-1.5 break-all font-mono text-[12px] text-brass-dark">
                       /i/{record.slug}

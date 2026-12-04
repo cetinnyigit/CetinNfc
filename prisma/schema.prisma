@@ -10,7 +10,10 @@ datasource db {
   provider = "postgresql"
 }
 
-/// Bir müşteriye ait IBAN kaydı. Karta yazılan link: /i/<slug>
+/// Bir müşteriye ait kart kaydı. Karta yazılan link: /i/<slug>
+/// IBAN'lar ayrı tabloda (IbanAccount): bir müşterinin birden fazla banka
+/// hesabı olabiliyor ve kart okutulunca müşterinin müşterisi hangisine
+/// göndereceğini listeden seçiyor.
 model IbanRecord {
   id String @id @default(cuid())
 
@@ -20,13 +23,10 @@ model IbanRecord {
   /// Sayfanın başlığı. Boşsa hesap sahibinin adı kullanılır.
   businessName String?
 
-  /// Boşluksuz, büyük harf IBAN.
-  iban String
-
-  /// Hesap sahibinin adı soyadı / ticari unvanı.
+  /// Hesapların varsayılan sahibi. Bir hesap kendi sahibini belirtmezse
+  /// (çoğu durumda belirtmez) bu ad gösterilir.
   holder String
 
-  bank String?
   note String?
 
   /// Kart teslim edilmeden önce kaydı gizlemek veya sonradan
@@ -39,5 +39,31 @@ model IbanRecord {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  /// En az bir tane olmalı. Tek hesaplıysa kart sayfası doğrudan IBAN'ı
+  /// gösterir; birden fazlaysa önce banka seçim listesi çıkar.
+  accounts IbanAccount[]
+
   @@index([createdAt])
+}
+
+/// Bir kayda ait tek banka hesabı.
+model IbanAccount {
+  id String @id @default(cuid())
+
+  recordId String
+  record   IbanRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  /// Boşluksuz, büyük harf IBAN.
+  iban String
+
+  /// Seçim listesinde görünen banka adı. IBAN'dan otomatik doldurulur.
+  bank String?
+
+  /// Yalnızca bu hesabın sahibi kaydın varsayılan sahibinden farklıysa dolu.
+  holder String?
+
+  /// Seçim listesindeki sıra. Küçük olan üstte görünür.
+  position Int @default(0)
+
+  @@index([recordId, position])
 }

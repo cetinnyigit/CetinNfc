@@ -1,16 +1,16 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useFormState, useFormStatus } from 'react-dom'
 import Link from 'next/link'
 import { CopyButton } from '@/components/iban/CopyButton'
-import { IbanPanel } from '@/components/iban/IbanPanel'
+import { IbanView } from '@/components/iban/IbanView'
 import { ArrowIcon } from '@/components/ui/Icons'
 import { Field, inputClass } from '@/components/ui/Field'
+import { buildAccountViews } from '@/lib/iban/accounts'
 import { BANK_NAMES, guessBankFromIban } from '@/lib/iban/banks'
 import { groupIban, isValidTrIban, normalizeIban } from '@/lib/iban/format'
 import { evaluateNfcFit, NFC_TAGS } from '@/lib/iban/link'
-import { parseIbanSearchParams } from '@/lib/iban/parse'
 import {
   SLUG_MAX,
   normalizeSlug,
@@ -20,27 +20,46 @@ import {
 import { saveRecord, type RecordFormState } from '@/lib/actions/records'
 import { siteConfig } from '@/lib/site-config'
 
+/** Formdaki tek bir hesap satırı. */
+export interface RecordAccountValues {
+  /** React key'i ve hesap kimliği. Veritabanı id'si değil — satır kimliği. */
+  key: string
+  iban: string
+  bank: string
+  /** Boş bırakılırsa kaydın varsayılan hesap sahibi kullanılır. */
+  holder: string
+  /**
+   * Banka alanına elle dokunuldu mu. Dokunulduysa IBAN değişince otomatik
+   * doldurma devreye girmez — kullanıcının yazdığı isim silinmesin.
+   */
+  bankTouched: boolean
+}
+
 export interface RecordFormValues {
   id?: string
   slug: string
   businessName: string
-  iban: string
+  /** Hesapların varsayılan sahibi. */
   holder: string
-  bank: string
   note: string
   internalNote: string
   active: boolean
+  /** En az bir satır. Sıra, müşterinin göreceği liste sırasıdır. */
+  accounts: RecordAccountValues[]
+}
+
+export function emptyAccount(key: string): RecordAccountValues {
+  return { key, iban: '', bank: '', holder: '', bankTouched: false }
 }
 
 export const emptyRecordValues: RecordFormValues = {
   slug: '',
   businessName: '',
-  iban: '',
   holder: '',
-  bank: '',
   note: '',
   internalNote: '',
   active: true,
+  accounts: [emptyAccount('hesap-1')],
 }
 
 const initialState: RecordFormState = { status: 'idle' }
@@ -51,9 +70,10 @@ const initialState: RecordFormState = { status: 'idle' }
  * Aynı bileşen iki yerde kullanılır: /olustur (yeni) ve /kayitlar/[id]
  * (düzenleme). Fark yalnızca başlangıç değerleri ve gizli `id` alanı.
  *
- * Sağdaki önizleme, kart sayfasıyla aynı `parseIbanSearchParams` ve aynı
- * `IbanPanel` üzerinden çizilir — yani müşterinin göreceği ekranla arasında
- * hiçbir ayrışma olamaz.
+ * Sağdaki önizleme, kart sayfasıyla aynı `buildAccountViews` ve aynı
+ * `IbanView` üzerinden çizilir — yani müşterinin göreceği ekranla arasında
+ * hiçbir ayrışma olamaz; birden fazla IBAN girildiğinde önizlemede de
+ * hesap seçim listesi görünür.
  */
 export function RecordForm({
   initialValues = emptyRecordValues,
@@ -65,11 +85,10 @@ export function RecordForm({
   const [state, formAction] = useFormState(saveRecord, initialState)
   const [values, setValues] = useState(initialValues)
   const [slugTouched, setSlugTouched] = useState(mode === 'edit')
-  const [bankTouched, setBankTouched] = useState(
-    mode === 'edit' && Boolean(initialValues.bank)
-  )
   const [origin, setOrigin] = useState(siteConfig.url)
   const resultRef = useRef<HTMLDivElement>(null)
+  // Yeni satırlara benzersiz key üretir. Mevcut satırların ardından sayar.
+  const nextKey = useRef(initialValues.accounts.length + 1)
 
   useEffect(() => {
     setOrigin(window.location.origin)
@@ -85,17 +104,6 @@ export function RecordForm({
     }
   }, [state])
 
-  const normalizedIban = normalizeIban(values.iban)
-
-  // IBAN yapıştırıldığında bankayı bir kez otomatik doldur.
-  useEffect(() => {
-    if (bankTouched) return
-    const guess = guessBankFromIban(normalizedIban) ?? ''
-    setValues((current) =>
-      current.bank === guess ? current : { ...current, bank: guess }
-    )
-  }, [normalizedIban, bankTouched])
-
   // Yeni kayıtta işletme adından adres önerisi üret; kullanıcı yazarsa dokunma.
   useEffect(() => {
     if (slugTouched) return
@@ -108,16 +116,77 @@ export function RecordForm({
   const set = (key: keyof RecordFormValues) => (value: string | boolean) =>
     setValues((current) => ({ ...current, [key]: value }))
 
+  const patchAccount = (
+    index: number,
+    patch: Partial<RecordAccountValues>
+  ) =>
+    setValues((current) => ({
+      ...current,
+      accounts: current.accounts.map((account, position) =>
+        position === index ? { ...account, ...patch } : account
+      ),
+    }))
+
+  /**
+   * IBAN yazıldığında bankayı otomatik doldurur.
+   * Effect yerine burada: hangi satırın değiştiği belli, döngü riski yok.
+   */
+  const changeIban = (index: number, raw: string) =>
+    setValues((current) => ({
+      ...current,
+      accounts: current.accounts.map((account, position) => {
+        if (position !== index) return account
+        const guess = guessBankFromIban(normalizeIban(raw))
+        return {
+          ...account,
+          iban: raw,
+          bank: account.bankTouched ? account.bank : (guess ?? ''),
+        }
+      }),
+    }))
+
+  const addAccount = () =>
+    setValues((current) => ({
+      ...current,
+      accounts: [
+        ...current.accounts,
+        emptyAccount(`hesap-${nextKey.current++}`),
+      ],
+    }))
+
+  const removeAccount = (index: number) =>
+    setValues((current) => ({
+      ...current,
+      accounts: current.accounts.filter((_, position) => position !== index),
+    }))
+
+  /** Satırı bir sıra yukarı/aşağı taşır — listede hangisi üstte görünecek. */
+  const moveAccount = (index: number, direction: -1 | 1) =>
+    setValues((current) => {
+      const target = index + direction
+      if (target < 0 || target >= current.accounts.length) return current
+
+      const accounts = [...current.accounts]
+      const [moved] = accounts.splice(index, 1)
+      accounts.splice(target, 0, moved)
+      return { ...current, accounts }
+    })
+
+  // Önizleme: kart sayfasının kullandığı fonksiyonun aynısı.
   const preview = useMemo(
     () =>
-      parseIbanSearchParams({
-        i: normalizedIban,
-        h: values.holder,
-        n: values.businessName,
-        b: values.bank,
-        t: values.note,
+      buildAccountViews({
+        businessName: values.businessName,
+        holder: values.holder,
+        note: values.note,
+        accounts: values.accounts.map((account) => ({
+          key: account.key,
+          iban: account.iban,
+          bank: account.bank,
+          holder: account.holder,
+        })),
       }),
-    [normalizedIban, values.holder, values.businessName, values.bank, values.note]
+    [values.businessName, values.holder, values.note, values.accounts]
   )
 
   const slug = normalizeSlug(values.slug)
@@ -127,8 +196,8 @@ export function RecordForm({
       ? `${origin.replace(/\/+$/, '')}/i/${state.slug}`
       : null
 
-  const ibanState = getIbanState(normalizedIban)
   const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)/.test(origin)
+  const onlyAccount = values.accounts.length === 1
 
   return (
     <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:gap-16">
@@ -136,35 +205,158 @@ export function RecordForm({
         <form action={formAction} className="space-y-6">
           {values.id && <input type="hidden" name="id" value={values.id} />}
 
-          <Field
-            label="IBAN"
-            required
-            hint={ibanState.hint}
-            tone={ibanState.tone}
-            error={state.errors?.iban}
-          >
-            <input
-              name="iban"
-              value={groupIban(values.iban)}
-              onChange={(event) => set('iban')(event.target.value)}
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              placeholder="TR00 0000 0000 0000 0000 0000 00"
-              className={`tnum font-mono tracking-tight ${inputClass}`}
-            />
-          </Field>
+          {/* Hesaplar — kaydın asıl içeriği, bu yüzden en üstte */}
+          <fieldset className="space-y-4">
+            <legend className="mb-1 font-mono text-[10px] uppercase tracking-label text-ink-400">
+              Hesaplar
+              <span className="ml-2 text-brass">zorunlu</span>
+            </legend>
+            <p className="text-[13px] leading-relaxed text-ink-400">
+              Tek IBAN girilirse kart okutulunca doğrudan o IBAN açılır. Birden
+              fazla girilirse müşteri önce buradaki sırayla hesapları görür,
+              birine dokununca IBAN’ı açılır.
+            </p>
 
-          <Field label="Hesap sahibi" required error={state.errors?.holder}>
-            <input
-              name="holder"
-              value={values.holder}
-              onChange={(event) => set('holder')(event.target.value)}
-              placeholder="Ahmet Yılmaz"
-              autoComplete="off"
-              className={inputClass}
-            />
-          </Field>
+            {values.accounts.map((account, index) => {
+              const normalized = normalizeIban(account.iban)
+              const ibanState = getIbanState(normalized)
+
+              return (
+                <div
+                  key={account.key}
+                  className="border border-ink/15 bg-paper-200/40 p-5"
+                >
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <p className="font-mono text-[10px] uppercase tracking-label text-ink-400">
+                      {onlyAccount ? 'IBAN' : `${index + 1}. hesap`}
+                    </p>
+
+                    {!onlyAccount && (
+                      <div className="flex items-center gap-1.5">
+                        <RowButton
+                          label="Yukarı taşı"
+                          disabled={index === 0}
+                          onClick={() => moveAccount(index, -1)}
+                        >
+                          <ArrowIcon className="h-3.5 w-3.5 -rotate-90" />
+                        </RowButton>
+                        <RowButton
+                          label="Aşağı taşı"
+                          disabled={index === values.accounts.length - 1}
+                          onClick={() => moveAccount(index, 1)}
+                        >
+                          <ArrowIcon className="h-3.5 w-3.5 rotate-90" />
+                        </RowButton>
+                        <RowButton
+                          label="Bu hesabı kaldır"
+                          onClick={() => removeAccount(index)}
+                        >
+                          <span className="px-0.5 text-[12px] font-medium">
+                            Kaldır
+                          </span>
+                        </RowButton>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-5">
+                    <Field
+                      label="IBAN"
+                      required
+                      hint={ibanState.hint}
+                      tone={ibanState.tone}
+                      error={state.errors?.accounts?.[index]}
+                    >
+                      <input
+                        name="hesapIban"
+                        value={groupIban(account.iban)}
+                        onChange={(event) =>
+                          changeIban(index, event.target.value)
+                        }
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                        placeholder="TR00 0000 0000 0000 0000 0000 00"
+                        className={`tnum font-mono tracking-tight ${inputClass}`}
+                      />
+                    </Field>
+
+                    <Field
+                      label="Banka"
+                      hint={
+                        !account.bankTouched && account.bank
+                          ? 'IBAN’dan otomatik dolduruldu, değiştirebilirsiniz.'
+                          : 'Müşteri listede bu adı görür.'
+                      }
+                    >
+                      <input
+                        name="hesapBanka"
+                        value={account.bank}
+                        list="banka-listesi"
+                        onChange={(event) =>
+                          patchAccount(index, {
+                            bank: event.target.value,
+                            bankTouched: true,
+                          })
+                        }
+                        placeholder="Ziraat Bankası"
+                        autoComplete="off"
+                        className={inputClass}
+                      />
+                    </Field>
+
+                    <Field
+                      label="Bu hesabın sahibi"
+                      hint="Yalnızca aşağıdaki hesap sahibinden farklıysa doldurun."
+                    >
+                      <input
+                        name="hesapSahibi"
+                        value={account.holder}
+                        onChange={(event) =>
+                          patchAccount(index, { holder: event.target.value })
+                        }
+                        placeholder={values.holder || 'Ahmet Yılmaz'}
+                        autoComplete="off"
+                        className={inputClass}
+                      />
+                    </Field>
+                  </div>
+                </div>
+              )
+            })}
+
+            <button
+              type="button"
+              onClick={addAccount}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-sm border border-dashed border-ink/30 text-[15px] font-medium text-ink-600 transition-colors hover:border-ink hover:bg-ink/[0.03] hover:text-ink"
+            >
+              + IBAN ekle
+            </button>
+
+            <datalist id="banka-listesi">
+              {BANK_NAMES.map((bank) => (
+                <option key={bank} value={bank} />
+              ))}
+            </datalist>
+          </fieldset>
+
+          <div className="border-t border-rule pt-6">
+            <Field
+              label="Hesap sahibi"
+              required
+              hint="Tüm hesaplar için geçerli. Bir hesabın sahibi farklıysa o hesapta ayrıca yazın."
+              error={state.errors?.holder}
+            >
+              <input
+                name="holder"
+                value={values.holder}
+                onChange={(event) => set('holder')(event.target.value)}
+                placeholder="Ahmet Yılmaz"
+                autoComplete="off"
+                className={inputClass}
+              />
+            </Field>
+          </div>
 
           <Field
             label="İşletme adı"
@@ -213,35 +405,8 @@ export function RecordForm({
           </Field>
 
           <Field
-            label="Banka"
-            hint={
-              !bankTouched && values.bank
-                ? 'IBAN’dan otomatik dolduruldu, değiştirebilirsiniz.'
-                : undefined
-            }
-          >
-            <input
-              name="bank"
-              value={values.bank}
-              list="banka-listesi"
-              onChange={(event) => {
-                setBankTouched(true)
-                set('bank')(event.target.value)
-              }}
-              placeholder="Ziraat Bankası"
-              autoComplete="off"
-              className={inputClass}
-            />
-            <datalist id="banka-listesi">
-              {BANK_NAMES.map((bank) => (
-                <option key={bank} value={bank} />
-              ))}
-            </datalist>
-          </Field>
-
-          <Field
             label="Not"
-            hint="Müşteriye gösterilecek kısa açıklama. İsteğe bağlı."
+            hint="Müşteriye gösterilecek kısa açıklama. Tüm hesaplarda görünür. İsteğe bağlı."
           >
             <input
               name="note"
@@ -362,7 +527,10 @@ export function RecordForm({
           </p>
 
           {preview.ok ? (
-            <IbanPanel profile={preview.profile} warnings={preview.warnings} />
+            <IbanView
+              businessName={preview.businessName}
+              accounts={preview.accounts}
+            />
           ) : (
             <div className="flex min-h-[20rem] items-center justify-center border border-dashed border-rule bg-paper-200/50 px-6 text-center">
               <p className="max-w-[16rem] text-sm leading-relaxed text-ink-400">
@@ -379,6 +547,32 @@ export function RecordForm({
         </div>
       </aside>
     </div>
+  )
+}
+
+/** Hesap satırı başlığındaki küçük eylem butonu. */
+function RowButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string
+  disabled?: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      className="inline-flex h-8 min-w-8 items-center justify-center rounded-sm border border-ink/20 px-1.5 text-ink-600 transition-colors hover:border-ink hover:bg-paper hover:text-ink disabled:opacity-35 disabled:hover:border-ink/20 disabled:hover:bg-transparent"
+    >
+      {children}
+    </button>
   )
 }
 

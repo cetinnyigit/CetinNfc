@@ -14,6 +14,24 @@ IBAN sayfası açılır ve tek dokunuşla kopyalanır.
 **IBAN sonradan değişirse kart yeniden basılmaz** — `/kayitlar` ekranından
 güncellersiniz, sahadaki kart yeni bilgiyi göstermeye başlar.
 
+### Bir müşteri, birden fazla IBAN
+
+Bir kayda istediğiniz kadar banka hesabı eklenebilir (`/olustur` ekranında
+**+ IBAN ekle**). Kart okutulunca ne olacağını hesap sayısı belirler:
+
+| Hesap sayısı | Kart okutulunca |
+|---|---|
+| 1 | Doğrudan IBAN ekranı açılır — araya adım konmaz |
+| 2 ve üzeri | Hesaplar alt alta listelenir; dokunulan hesabın IBAN’ı açılır |
+
+Listede banka adı büyük, IBAN altında küçük yazar; sıra formdaki sıradır
+(satırları ok tuşlarıyla taşıyabilirsiniz). Seçimden sonra **Diğer hesaplar**
+ile listeye dönülür.
+
+Tek hesaplıya seçim adımı eklenmemesi bilinçli: müşterilerin çoğu tek
+hesaplı ve fazladan bir dokunuş kartın tüm iddiasını (“telefonu yaklaştır,
+iş bitsin”) zedeler.
+
 | Adres | Ne işe yarar | Erişim |
 |---|---|---|
 | `/olustur` | Yeni müşteri kaydı + link üretimi | **Parola** |
@@ -130,22 +148,37 @@ değişse de sayfa ve bileşenler değişmez.
 
 ```
 lib/iban/
-  types.ts     IbanProfile + sonuç tipleri
+  types.ts     IbanProfile + IbanAccountView + sonuç tipleri
   format.ts    normalize / gruplama / mod-97 doğrulama (saf fonksiyonlar)
   parse.ts     ham girdi → IbanProfile (kısa + uzun parametre adları)
-  resolve.ts   resolveIbanProfile({kind:'query'|'slug'})  ← tek giriş noktası
-  records.ts   Prisma CRUD
+  accounts.ts  kayıt + hesap satırları → hesap listesi (saf, iki yerden çağrılır)
+  resolve.ts   resolveIbanAccounts({kind:'query'|'slug'})  ← tek giriş noktası
+  records.ts   Prisma CRUD (kayıt + hesapları birlikte)
   slug.ts      Türkçe’den slug üretimi + doğrulama + rezerve adlar
   link.ts      URL kurma + NFC kapasite hesabı
   banks.ts     IBAN banka kodu → banka adı
+
+components/iban/
+  IbanView.tsx           tek hesap mı liste mi — karar tek yerde
+  IbanAccountPicker.tsx  hesap seçim listesi (istemci tarafı seçim)
+  IbanPanel.tsx          tek hesabın IBAN ekranı
 ```
 
+Resolver her zaman bir hesap **listesi** döndürür; eski `/iban?...` linkleri
+yapısı gereği tek hesaplı olduğu için tek elemanlı döner. Böylece sayfalarda
+“tek mi çok mu” diye ikinci bir kod yolu oluşmaz.
+
 Kritik nokta: **`/olustur` önizlemesi, kart sayfasıyla aynı
-`parseIbanSearchParams` ve aynı `IbanPanel` üzerinden çizilir.** Araçta
-gördüğünüz ekran ile müşterinin göreceği ekran ayrışamaz.
+`buildAccountViews` ve aynı `IbanView` üzerinden çizilir.** Araçta gördüğünüz
+ekran ile müşterinin göreceği ekran ayrışamaz — birden fazla IBAN
+girdiğinizde önizlemede de seçim listesi belirir.
 
 `resolve.ts` içindeki `switch` exhaustive: `IbanSource` union’ına yeni bir
 kaynak eklendiğinde TypeScript eksik dalı derleme hatası olarak gösterir.
+
+Hesap seçimi **URL’e değil istemci durumuna** yazılır. Seçim query param’a
+taşınsaydı `/i/[slug]` dinamikleşir, kart her okutmada veritabanına gider ve
+aşağıdaki önbellek garantisi çökerdi.
 
 ### Ürün kataloğu (pazarlama sitesi)
 

@@ -41,12 +41,18 @@ export default async function EditRecordPage({
           id: record.id,
           slug: record.slug,
           businessName: record.businessName ?? '',
-          iban: record.iban,
           holder: record.holder,
-          bank: record.bank ?? '',
           note: record.note ?? '',
           internalNote: record.internalNote ?? '',
           active: record.active,
+          accounts: record.accounts.map((account) => ({
+            key: account.id,
+            iban: account.iban,
+            bank: account.bank ?? '',
+            holder: account.holder ?? '',
+            // Kayıtlı banka adı, IBAN'dan otomatik doldurma ile ezilmemeli.
+            bankTouched: Boolean(account.bank),
+          })),
         }}
       />
 

@@ -74,36 +74,67 @@ const client = new pg.Client({ connectionString: process.env.DATABASE_URL })
 await client.connect()
 
 await client.query(`DELETE FROM "IbanRecord" WHERE slug = ANY($1)`, [
-  ['test-kahvecisi', 'pasif-kayit'],
+  ['test-kahvecisi', 'pasif-kayit', 'coklu-hesap'],
 ])
 
-await client.query(
-  `INSERT INTO "IbanRecord"
-   (id, slug, "businessName", iban, holder, bank, note, "internalNote", active, "updatedAt")
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())`,
-  [
-    crypto.randomUUID(),
-    'test-kahvecisi',
-    'Test Kahvecisi',
-    'TR330006100519786457841326',
-    'Ahmet Yılmaz',
-    'Örnek Bankası',
-    'Açıklamaya masa numaranızı yazınız.',
-    '0532 000 00 00',
-    true,
-  ]
+/** Kayıt + hesapları. Hesaplar `position` sırasıyla yazılır. */
+async function seedRecord(
+  { slug, businessName = null, holder, note = null, internalNote = null, active = true },
+  accounts
+) {
+  const id = crypto.randomUUID()
+
+  await client.query(
+    `INSERT INTO "IbanRecord"
+     (id, slug, "businessName", holder, note, "internalNote", active, "updatedAt")
+     VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())`,
+    [id, slug, businessName, holder, note, internalNote, active]
+  )
+
+  for (const [position, account] of accounts.entries()) {
+    await client.query(
+      `INSERT INTO "IbanAccount" (id, "recordId", iban, bank, holder, position)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [
+        crypto.randomUUID(),
+        id,
+        account.iban,
+        account.bank ?? null,
+        account.holder ?? null,
+        position,
+      ]
+    )
+  }
+
+  return id
+}
+
+await seedRecord(
+  {
+    slug: 'test-kahvecisi',
+    businessName: 'Test Kahvecisi',
+    holder: 'Ahmet Yılmaz',
+    note: 'Açıklamaya masa numaranızı yazınız.',
+    internalNote: '0532 000 00 00',
+  },
+  [{ iban: 'TR330006100519786457841326', bank: 'Örnek Bankası' }]
 )
 
-await client.query(
-  `INSERT INTO "IbanRecord"
-   (id, slug, iban, holder, active, "updatedAt")
-   VALUES ($1,$2,$3,$4,$5,NOW())`,
+await seedRecord(
+  { slug: 'pasif-kayit', holder: 'Pasif Müşteri', active: false },
+  [{ iban: 'TR330006100519786457841326' }]
+)
+
+// Çoklu hesap: kart okutulunca önce seçim listesi çıkmalı.
+await seedRecord(
+  {
+    slug: 'coklu-hesap',
+    businessName: 'Çoklu Hesap Lokantası',
+    holder: 'Mehmet Demir',
+  },
   [
-    crypto.randomUUID(),
-    'pasif-kayit',
-    'TR330006100519786457841326',
-    'Pasif Müşteri',
-    false,
+    { iban: 'TR330006100519786457841326', bank: 'Ziraat Bankası' },
+    { iban: 'TR730006200001234567890123', bank: 'Garanti BBVA' },
   ]
 )
 
@@ -124,6 +155,26 @@ await client.query(
     'IC NOT musteriye SIZMIYOR',
     !body.includes('0532 000 00 00'),
     'internalNote kart sayfasinda gorunmemeli'
+  )
+}
+
+// --- 6b. Çoklu hesap: seçim listesi ------------------------------------
+{
+  const res = await get('/i/coklu-hesap')
+  const body = await res.text()
+  check('/i/coklu-hesap -> 200', res.status === 200, `status=${res.status}`)
+  check('Hesap sayisi basligda gorunuyor', body.includes('2 hesap'))
+  check('Secim yonlendirmesi gorunuyor', body.includes('hesabı seçin'))
+  check('Birinci banka listede', body.includes('Ziraat Bankası'))
+  check('Ikinci banka listede', body.includes('Garanti BBVA'))
+  check(
+    'Her iki IBAN listede alt alta',
+    body.includes('TR33 0006 1005 1978 6457 8413 26') &&
+      body.includes('TR73 0006 2000 0123 4567 8901 23')
+  )
+  check(
+    'Tek hesapli kayitta secim listesi CIKMIYOR',
+    !(await (await get('/i/test-kahvecisi')).text()).includes('hesabı seçin')
   )
 }
 

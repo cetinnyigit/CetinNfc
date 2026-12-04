@@ -1,20 +1,21 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { IbanPanel } from '@/components/iban/IbanPanel'
+import { IbanView } from '@/components/iban/IbanView'
 import { NfcWaveIcon } from '@/components/ui/Icons'
-import { resolveIbanProfile } from '@/lib/iban/resolve'
+import { resolveIbanAccounts } from '@/lib/iban/resolve'
 import type { RawSearchParams } from '@/lib/iban/parse'
 import { siteConfig, whatsappHref } from '@/lib/site-config'
 
 /**
  * IBAN sayfası — kart okutulduğunda açılan ekran.
  *
- * Bugün veriyi query param'dan alır:
+ * Veriyi query param'dan alır:
  *   /iban?name=...&iban=...&holder=...&bank=...&note=...
  *
- * İleride /iban/[slug] eklendiğinde tek yapılacak şey, o sayfada
- * `resolveIbanProfile({ kind: 'slug', slug })` çağırmak olacak;
- * aşağıdaki render mantığı ve IbanPanel aynen kullanılır.
+ * Bu, slug yapısından önce basılmış kartların adresi. Yeni kartlar
+ * `/i/<slug>` kullanıyor; o sayfa aynı `resolveIbanAccounts` ve aynı
+ * `IbanView` üzerinden çizilir. Query linkleri yapısı gereği tek hesaplı,
+ * bu yüzden burada hesap seçim listesi hiç görünmez.
  */
 
 export const metadata: Metadata = {
@@ -28,7 +29,7 @@ interface PageProps {
 }
 
 export default async function IbanPage({ searchParams }: PageProps) {
-  const result = await resolveIbanProfile({
+  const result = await resolveIbanAccounts({
     kind: 'query',
     params: searchParams,
   })
@@ -36,7 +37,10 @@ export default async function IbanPage({ searchParams }: PageProps) {
   return (
     <main className="paper-grid flex min-h-dvh flex-col items-center justify-center px-5 py-10">
       {result.ok ? (
-        <IbanPanel profile={result.profile} warnings={result.warnings} />
+        <IbanView
+          businessName={result.businessName}
+          accounts={result.accounts}
+        />
       ) : (
         <MissingData messages={result.errors.map((error) => error.message)} />
       )}

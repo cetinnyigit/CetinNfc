@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { IbanPanel } from '@/components/iban/IbanPanel'
-import { resolveIbanProfile } from '@/lib/iban/resolve'
+import { IbanView } from '@/components/iban/IbanView'
+import { resolveIbanAccounts } from '@/lib/iban/resolve'
 import { normalizeSlug } from '@/lib/iban/slug'
 
 /**
@@ -37,14 +37,18 @@ interface PageProps {
 
 export default async function IbanSlugPage({ params }: PageProps) {
   const slug = normalizeSlug(params.slug)
-  const result = await resolveIbanProfile({ kind: 'slug', slug })
+  const result = await resolveIbanAccounts({ kind: 'slug', slug })
 
-  // Kayıt yoksa veya pasifse: 404. Müşteriye teknik hata gösterilmez.
+  // Kayıt yoksa, pasifse veya hiç hesabı yoksa: 404.
+  // Müşteriye teknik hata gösterilmez.
   if (!result.ok) notFound()
 
   return (
     <main className="paper-grid flex min-h-dvh flex-col items-center justify-center px-5 py-10">
-      <IbanPanel profile={result.profile} warnings={result.warnings} />
+      <IbanView
+        businessName={result.businessName}
+        accounts={result.accounts}
+      />
     </main>
   )
 }
